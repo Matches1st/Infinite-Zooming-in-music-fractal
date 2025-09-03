@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Highly Optimized Fractal Drum Machine</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: sans-serif;
+            color: #ccc;
+        }
+        canvas {
+            background-color: #333;
+            cursor: pointer;
+        }
+        #instructions {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.6);
+            border-radius: 5px;
+            font-size: 14px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="instructions">Performance Optimized! Click to play. Scroll to zoom.</div>
+    <canvas id="fractalCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('fractalCanvas');
+        const instructions = document.getElementById('instructions');
+        const ctx = canvas.getContext('2d');
+
+        // --- CONFIGURATION ---
+        const SAFETY_MAX_DEPTH = 30;    // A very high limit to prevent infinite loops from bugs
+        const MIN_DRAW_SIZE_PX = 0.5;   // The core of the optimization: stop drawing if a square is smaller than this
+        const ZOOM_SENSITIVITY = 0.1;
+        
+        const NOTE_DURATION_MS = 100;
+        const VOLUME_DECAY_FACTOR = 0.85;
+
+        const HIGHLIGHT_FADE_START_MS = 1000;
+        const HIGHLIGHT_FADE_STEP_MS = 100;
+
+        const P1_WINS_COLOR = '#b8e9f9';
+        const P2_WINS_COLOR = '#ffb8b8';
+        const TIE_COLORS = ['#fefcbf', '#ffb8f7', '#d6ffb8'];
+
+        // --- STATE ---
+        let audioCtx;
+        let view = { x: 0, y: 0, size: 1.0 };
+        let hoverRect = null;
+        let clickedPathRects = [];
+        let fadeOutTimeouts = [];
+        let needsRedraw = true; // Flag for the animation loop
+
+        // --- COLOR LOGIC ---
+        function getColor(col, row) {
+            if (col === row) return TIE_COLORS[col];
+            return ((col - row + 3) % 3 === 1) ? P1_WINS_COLOR : P2_WINS_COLOR;
+        }
+
+        // --- DRAWING LOGIC ---
+        function resizeCanvas() {
+            const size = Math.min(window.innerWidth, window.innerHeight) * 0.95;
+            canvas.width = size;
+            canvas.height = size;
+            needsRedraw = true; // Signal that a redraw is needed
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawFractalRecursive(0, 0, 1.0, 0);
+
+            if (clickedPathRects.length > 0) {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+                clickedPathRects.forEach(rect => {
+                    const [sx, sy, sSize] = logicalToScreen(rect.x, rect.y, rect.size);
+                    ctx.fillRect(sx, sy, sSize, sSize);
+                });
+            }
+            
+            if (hoverRect) {
+                const [sx, sy, sSize] = logicalToScreen(hoverRect.x, hoverRect.y, hoverRect.size);
+                ctx.strokeStyle = '#FFFF00';
+                ctx.lineWidth = Math.max(1.5, canvas.width / 500);
+                ctx.strokeRect(sx, sy, sSize, sSize);
+            }
+        }
+        
+        function drawFractalRecursive(logicalX, logicalY, logicalSize, depth) {
+            const [screenX, screenY, screenSize] = logicalToScreen(logicalX, logicalY, logicalSize);
+
+            // OPTIMIZED CULLING LOGIC
+            if (depth > SAFETY_MAX_DEPTH || 
+                screenSize < MIN_DRAW_SIZE_PX || // Most important optimization
+                screenX > canvas.width || screenY > canvas.height || 
+                screenX + screenSize < 0 || screenY + screenSize < 0) {
+                return;
+            }
+
+            const cellSize = logicalSize / 3;
+            ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+
+            for (let row = 0; row < 3; row++) {
+                for (let col = 0; col < 3; col++) {
+                    const [sCellX, sCellY, sCellSize] = logicalToScreen(logicalX + col * cellSize, logicalY + row * cellSize, cellSize);
+                    
+                    ctx.fillStyle = getColor(col, row);
+                    ctx.fillRect(sCellX, sCellY, sCellSize, sCellSize);
+
+                    if (row === col) {
+                        drawFractalRecursive(logicalX + col * cellSize, logicalY + row * cellSize, cellSize, depth + 1);
+                    }
+                     
+                     if (sCellSize > 5) { // Only draw borders if they are visually distinct
+                        ctx.lineWidth = Math.max(0.5, sCellSize / 100);
+                        ctx.strokeRect(sCellX, sCellY, sCellSize, sCellSize);
+                     }
+                }
+            }
+        }
+        
+        // --- COORDINATE CONVERSION & PATH CALCULATION ---
+        function logicalToScreen(lx, ly, lSize) { const s = canvas.width / view.size; return [(lx - view.x) * s, (ly - view.y) * s, lSize * s]; }
+        function screenToLogical(sx, sy) { const s = canvas.width / view.size; return [view.x + sx / s, view.y + sy / s]; }
+        function calculatePath(lx, ly) {
+            const path = []; const rects = []; let cx = 0, cy = 0, cs = 1.0;
+            for (let d = 0; d < SAFETY_MAX_DEPTH; d++) {
+                if (cs < 1e-15) break; const csz = cs / 3;
+                const col = Math.max(0, Math.min(2, Math.floor((lx - cx) / csz)));
+                const row = Math.max(0, Math.min(2, Math.floor((ly - cy) / csz)));
+                const rx = cx + col * csz; const ry = cy + row * csz;
+                path.push({ col, row }); rects.push({ x: rx, y: ry, size: csz });
+                if (col !== row) break;
+                cx = rx; cy = ry; cs = csz;
+            } return { path, rects };
+        }
+
+        // --- AUDIO SYNTHESIS (Unchanged) ---
+        function initAudio() { if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); instructions.textContent = 'Explore the fractal patterns!'; } catch (e) { instructions.textContent = 'Web Audio API is not supported.'; console.error(e); } } }
+        function playP1Sound(type, time, volume) { if (!audioCtx) return; switch(type) { case 0: createKick(time, 90, 0.4, volume); break; case 1: createSnare(time, 0.2, 1200, 200, volume); break; case 2: createCymbal(time, 0.5, 7000, volume * 0.6); break; } }
+        function playP2Sound(type, time, volume) { if (!audioCtx) return; switch(type) { case 0: createKick(time, 70, 0.5, volume); break; case 1: createSnare(time, 0.25, 1800, 250, volume); break; case 2: createCymbal(time, 0.4, 6000, volume * 0.6); break; } }
+        function createKick(time, freq, duration, volume) { const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain(); osc.connect(gain); gain.connect(audioCtx.destination); osc.frequency.setValueAtTime(freq * 2, time); osc.frequency.exponentialRampToValueAtTime(freq, time + 0.05); gain.gain.setValueAtTime(volume, time); gain.gain.exponentialRampToValueAtTime(0.001 * volume, time + duration); osc.start(time); osc.stop(time + duration); }
+        function createSnare(time, duration, bandFreq, bodyFreq, volume) { const noise = audioCtx.createBufferSource(); const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * duration, audioCtx.sampleRate); const output = noiseBuffer.getChannelData(0); for (let i = 0; i < output.length; i++) output[i] = Math.random() * 2 - 1; noise.buffer = noiseBuffer; const noiseFilter = audioCtx.createBiquadFilter(); noiseFilter.type = 'bandpass'; noiseFilter.frequency.value = bandFreq; const noiseGain = audioCtx.createGain(); noise.connect(noiseFilter).connect(noiseGain).connect(audioCtx.destination); noiseGain.gain.setValueAtTime(volume, time); noiseGain.gain.exponentialRampToValueAtTime(0.01 * volume, time + duration * 0.9); noise.start(time); const osc = audioCtx.createOscillator(); const oscGain = audioCtx.createGain(); osc.type = 'triangle'; osc.frequency.value = bodyFreq; osc.connect(oscGain).connect(audioCtx.destination); oscGain.gain.setValueAtTime(volume * 0.7, time); oscGain.gain.exponentialRampToValueAtTime(0.01 * volume, time + duration * 0.6); osc.start(time); osc.stop(time + duration); }
+        function createCymbal(time, duration, highPassFreq, volume) { const noise = audioCtx.createBufferSource(); const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * duration, audioCtx.sampleRate); const output = noiseBuffer.getChannelData(0); for (let i = 0; i < output.length; i++) output[i] = Math.random() * 2 - 1; noise.buffer = noiseBuffer; const noiseFilter = audioCtx.createBiquadFilter(); noiseFilter.type = 'highpass'; noiseFilter.frequency.value = highPassFreq; const noiseGain = audioCtx.createGain(); noise.connect(noiseFilter).connect(noiseGain).connect(audioCtx.destination); noiseGain.gain.setValueAtTime(volume, time); noiseGain.gain.exponentialRampToValueAtTime(0.001 * volume, time + duration); noise.start(time); }
+        
+        // --- EVENT HANDLERS (Update state and set needsRedraw flag) ---
+        function handleClick(event) {
+            initAudio(); if (!audioCtx) return;
+            fadeOutTimeouts.forEach(clearTimeout); fadeOutTimeouts = [];
+            
+            const rect = canvas.getBoundingClientRect();
+            const [lx, ly] = screenToLogical(event.clientX - rect.left, event.clientY - rect.top);
+            const { path, rects } = calculatePath(lx, ly);
+            
+            clickedPathRects = rects;
+            needsRedraw = true;
+
+            for (let i = 0; i < rects.length; i++) {
+                const timeoutId = setTimeout(() => {
+                    if (clickedPathRects.length > 0) { clickedPathRects.shift(); needsRedraw = true; }
+                }, HIGHLIGHT_FADE_START_MS + i * HIGHLIGHT_FADE_STEP_MS);
+                fadeOutTimeouts.push(timeoutId);
+            }
+
+            let playTime = audioCtx.currentTime; let volume = 1.0;
+            path.forEach(step => {
+                playP1Sound(step.col, playTime, volume); playP2Sound(step.row, playTime, volume);
+                playTime += NOTE_DURATION_MS / 1000; volume *= VOLUME_DECAY_FACTOR;
+            });
+        }
+
+        function handleMouseMove(event) {
+            const rect = canvas.getBoundingClientRect();
+            const [lx, ly] = screenToLogical(event.clientX - rect.left, event.clientY - rect.top);
+            const { rects } = calculatePath(lx, ly);
+            const finalRect = rects[rects.length - 1];
+            if (!hoverRect || hoverRect.x !== finalRect.x || hoverRect.y !== finalRect.y || hoverRect.size !== finalRect.size) {
+                hoverRect = finalRect; needsRedraw = true;
+            }
+        }
+        
+        function handleWheel(event) {
+            event.preventDefault(); initAudio();
+            const rect = canvas.getBoundingClientRect();
+            const [mouseBeforeZoomX, mouseBeforeZoomY] = screenToLogical(event.clientX - rect.left, event.clientY - rect.top);
+            const scale = event.deltaY < 0 ? (1 - ZOOM_SENSITIVITY) : (1 + ZOOM_SENSITIVITY);
+            view.size = Math.max(1e-15, Math.min(1.0, view.size * scale));
+            const [mouseAfterZoomX, mouseAfterZoomY] = screenToLogical(event.clientX - rect.left, event.clientY - rect.top);
+            view.x += mouseBeforeZoomX - mouseAfterZoomX;
+            view.y += mouseBeforeZoomY - mouseAfterZoomY;
+            view.x = Math.max(0, Math.min(view.x, 1 - view.size));
+            view.y = Math.max(0, Math.min(view.y, 1 - view.size));
+            handleMouseMove(event); // update hover rect
+            needsRedraw = true;
+        }
+
+        // --- MAIN RENDER LOOP ---
+        function animationLoop() {
+            if (needsRedraw) {
+                draw();
+                needsRedraw = false;
+            }
+            requestAnimationFrame(animationLoop);
+        }
+
+        // --- INITIALIZATION ---
+        canvas.addEventListener('click', handleClick);
+        canvas.addEventListener('mousemove', handleMouseMove);
+        canvas.addEventListener('wheel', handleWheel);
+        canvas.addEventListener('mouseleave', () => { hoverRect = null; needsRedraw = true; });
+        window.addEventListener('resize', resizeCanvas);
+
+        resizeCanvas();
+        animationLoop(); // Start the render loop
+    </script>
+</body>
+</html>
